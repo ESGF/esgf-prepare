@@ -9,8 +9,10 @@
 
 """
 
+import os
 import pickle
 import re
+import tempfile
 
 from esgprep._utils.print import Print, COLORS, TAGS
 
@@ -44,11 +46,18 @@ def load(path):
 def store(path, data):
     """
     Stores data into a Pickle file.
+    Writes a temporary file in the same directory then renames it, so that a reader never sees a partial file.
 
     """
-    with open(path, "wb") as f:
-        for i in range(len(data)):
-            pickle.dump(data[i], f)
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            for i in range(len(data)):
+                pickle.dump(data[i], f)
+        os.replace(tmp_path, path)
+    except BaseException:
+        os.remove(tmp_path)
+        raise
 
 
 __all__ = ["match", "load", "store", "Print", "COLORS", "TAGS"]
