@@ -226,9 +226,11 @@ class TestMapfileMake:
         mapfile_outdir = drs_test_structure["tmp_dir"] / "mapfiles"
         mapfile_outdir.mkdir(parents=True)
 
-        # Try to generate mapfiles from empty DRS
+        # Try to generate mapfiles from empty DRS: no file found is an error
         mapfile_args = get_default_mapfile_args(drs_root, mapfile_outdir)
-        mapfile_run(mapfile_args)
+        with pytest.raises(SystemExit) as exc:
+            mapfile_run(mapfile_args)
+        assert exc.value.code == 1
 
         # Should not create any mapfiles or should create empty ones
         mapfiles = list(mapfile_outdir.rglob("*.map"))

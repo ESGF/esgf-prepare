@@ -17,6 +17,7 @@ import os
 
 from esgprep import _STDOUT
 from esgprep._contexts.multiprocessing import Runner
+from esgprep._exceptions import NoFileFound
 from esgprep._utils.print import Print, COLORS
 from esgprep.constants import FINAL_FRAME, FINAL_STATUS
 from esgprep.mapfile.constants import WORKING_EXTENSION, MAPFILE_EXTENSION, SPINNER_DESC
@@ -101,6 +102,15 @@ def run(args):
 
         # Collect sources as a list (needed for failed paths tracking).
         sources_list = list(ctx.sources)
+
+        # No source is an error, not an empty success.
+        if not sources_list:
+            msg = str(NoFileFound(ctx.directory or ctx.dataset or [ctx.retry_from]))
+            if ctx.directory:
+                msg += "\nFiles are only collected inside version directories (vYYYYMMDD) of a DRS tree"
+                msg += " -- Please check the directories, --version and the file filters."
+            Print.error(msg)
+            ctx.errors.value += 1
 
         # Get results.
         results = r.run(sources_list, ctx)

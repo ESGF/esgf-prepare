@@ -72,7 +72,11 @@ class Process(object):
             # Build dataset identifier.
             # DRS terms are validated during this step.
             Print.debug(f"Process.__call__: Building dataset identifier for: {source}")
-            identifier = dataset_id(source)
+            reasons = []
+            if isinstance(source, Path):
+                identifier = dataset_id(source, reasons)
+            else:
+                identifier = dataset_id(source)
             Print.debug(f"Process.__call__: Dataset identifier: {identifier}")
 
             # Check dataset identifier is not None.
@@ -81,6 +85,7 @@ class Process(object):
                     self.errors.value += 1
                     Print.warning(
                         f"Unable to build dataset identifier from DRS path: {source}"
+                        + "".join(f" -- {reason}" for reason in reasons)
                     )
                 return None
 
