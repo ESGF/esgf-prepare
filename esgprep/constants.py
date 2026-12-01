@@ -11,10 +11,10 @@
 
 # Program version
 # Keep in sync with "version" in pyproject.toml and update VERSION_DATE when releasing
-VERSION = "3.4.0"
+VERSION = "3.4.1"
 
 # Release date (YYYY-MM-DD)
-VERSION_DATE = "2026-10-13"
+VERSION_DATE = "2026-12-01"
 
 # Shell colors map
 SHELL_COLORS = {
