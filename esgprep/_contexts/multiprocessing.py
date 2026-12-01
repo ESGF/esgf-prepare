@@ -164,7 +164,8 @@ class MultiprocessingContext(BaseContext):
             self.manager = Manager()
             self.manager.start()
 
-            # Instantiate print buffer.
+            # Instantiate print buffer (the local one is restored on exit).
+            self.local_buffer = Print.BUFFER
             Print.BUFFER = self.manager.Value(c_wchar_p, "")
 
             # Instantiate progress counter.
@@ -269,6 +270,9 @@ class MultiprocessingContext(BaseContext):
 
         # Properly shutdown the multiprocessing manager to avoid resource leaks
         if self.use_pool and hasattr(self, "manager"):
+            # Restore the local print buffer: the manager one dies with the manager.
+            if hasattr(self, "local_buffer"):
+                Print.BUFFER = self.local_buffer
             self.manager.shutdown()
 
         # Store final error count as a regular attribute for post-context access
