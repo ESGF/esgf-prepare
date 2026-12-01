@@ -323,6 +323,8 @@ class MultiprocessingContext(BaseContext):
         if not failed:
             return None
         failed_file = Path(outdir) / FAILED_PATHS_FILENAME
+        # The output directory may not exist yet when every source failed.
+        failed_file.parent.mkdir(parents=True, exist_ok=True)
         with open(failed_file, "w") as f:
             for src in failed:
                 f.write(f"{src}\n")
