@@ -92,21 +92,45 @@
 
 <span class="sd">"""</span>
 
+<span class="kn">import</span><span class="w"> </span><span class="nn">getpass</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">hashlib</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">pickle</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">tempfile</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">contextlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">suppress</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">esgprep</span><span class="w"> </span><span class="kn">import</span> <span class="n">_STDOUT</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">esgprep._contexts.multiprocessing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Runner</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">esgprep._utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">store</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">esgprep._utils.print</span><span class="w"> </span><span class="kn">import</span> <span class="n">COLORS</span><span class="p">,</span> <span class="n">Print</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">esgprep.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">FINAL_FRAME</span><span class="p">,</span> <span class="n">FINAL_STATUS</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">esgprep.drs.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">CONTROLLED_ARGS</span><span class="p">,</span> <span class="n">SPINNER_DESC</span><span class="p">,</span> <span class="n">TREE_FILE</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">esgprep.drs.constants</span><span class="w"> </span><span class="kn">import</span> <span class="n">CONTROLLED_ARGS</span><span class="p">,</span> <span class="n">SPINNER_DESC</span><span class="p">,</span> <span class="n">TREE_FILE_PREFIX</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">esgprep.drs.context</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProcessingContext</span>
 
 <span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"run"</span><span class="p">]</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">do_scanning</span><span class="p">(</span><span class="n">ctx</span><span class="p">):</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">get_tree_file</span><span class="p">(</span><span class="n">ctx</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Returns the cache file path of the DRS tree scanned from the incoming directories into the DRS root.</span>
+<span class="sd">    One file per user and per (directories, root) pair, so that parallel runs on different simulations</span>
+<span class="sd">    never share it.</span>
+
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">user</span> <span class="o">=</span> <span class="n">getpass</span><span class="o">.</span><span class="n">getuser</span><span class="p">()</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">KeyError</span><span class="p">,</span> <span class="ne">OSError</span><span class="p">,</span> <span class="ne">ImportError</span><span class="p">):</span>
+        <span class="c1"># No user name found (and no "pwd" module on Windows before Python 3.13).</span>
+        <span class="n">user</span> <span class="o">=</span> <span class="s2">"unknown"</span>
+    <span class="n">directories</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">abspath</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">d</span><span class="p">))</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="p">(</span><span class="n">ctx</span><span class="o">.</span><span class="n">directory</span> <span class="ow">or</span> <span class="p">[]))</span>
+    <span class="n">root</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">abspath</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">ctx</span><span class="o">.</span><span class="n">root</span><span class="p">))</span> <span class="k">if</span> <span class="n">ctx</span><span class="o">.</span><span class="n">root</span> <span class="k">else</span> <span class="s2">""</span>
+    <span class="n">digest</span> <span class="o">=</span> <span class="n">hashlib</span><span class="o">.</span><span class="n">sha1</span><span class="p">(</span><span class="nb">repr</span><span class="p">((</span><span class="n">directories</span><span class="p">,</span> <span class="n">root</span><span class="p">))</span><span class="o">.</span><span class="n">encode</span><span class="p">())</span><span class="o">.</span><span class="n">hexdigest</span><span class="p">()[:</span><span class="mi">12</span><span class="p">]</span>
+    <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="n">tempfile</span><span class="o">.</span><span class="n">gettempdir</span><span class="p">())</span> <span class="o">/</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">TREE_FILE_PREFIX</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">user</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">digest</span><span class="si">}</span><span class="s2">.pkl"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">do_scanning</span><span class="p">(</span><span class="n">ctx</span><span class="p">,</span> <span class="n">tree_file</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Returns True if file scanning is necessary regarding command-line arguments</span>
 
@@ -120,12 +144,17 @@
         <span class="k">return</span> <span class="kc">True</span>
 
     <span class="c1"># Rescan forced if other action &amp; different flags value.</span>
-    <span class="k">elif</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isfile</span><span class="p">(</span><span class="n">TREE_FILE</span><span class="p">):</span>
+    <span class="k">elif</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isfile</span><span class="p">(</span><span class="n">tree_file</span><span class="p">):</span>
         <span class="c1"># Load results from previous run.</span>
-        <span class="n">reader</span> <span class="o">=</span> <span class="n">load</span><span class="p">(</span><span class="n">TREE_FILE</span><span class="p">)</span>
-
-        <span class="c1"># Read command-line args.</span>
-        <span class="n">old_args</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="n">reader</span><span class="p">)</span>
+        <span class="c1"># An unreadable file (removed or being written by another run) only means rescanning.</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">reader</span> <span class="o">=</span> <span class="n">load</span><span class="p">(</span><span class="n">tree_file</span><span class="p">)</span>
+            <span class="n">old_args</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="n">reader</span><span class="p">)</span>
+            <span class="n">reader</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+            <span class="n">old_args</span> <span class="o">=</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">old_args</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">CONTROLLED_ARGS</span><span class="p">}</span>
+        <span class="k">except</span> <span class="p">(</span><span class="ne">OSError</span><span class="p">,</span> <span class="ne">EOFError</span><span class="p">,</span> <span class="ne">StopIteration</span><span class="p">,</span> <span class="ne">KeyError</span><span class="p">,</span> <span class="ne">TypeError</span><span class="p">,</span> <span class="n">pickle</span><span class="o">.</span><span class="n">UnpicklingError</span><span class="p">)</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+            <span class="n">Print</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="sa">f</span><span class="s1">'Unable to read cached DRS tree "</span><span class="si">{</span><span class="n">tree_file</span><span class="si">}</span><span class="s1">" (</span><span class="si">{</span><span class="n">e</span><span class="si">!r}</span><span class="s1">) -- Rescanning files.'</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">True</span>
 
         <span class="c1"># Ensure that processing context is similar to previous run.</span>
         <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">CONTROLLED_ARGS</span><span class="p">:</span>
@@ -154,11 +183,14 @@
 
     <span class="c1"># Instantiate processing context.</span>
     <span class="k">with</span> <span class="n">ProcessingContext</span><span class="p">(</span><span class="n">args</span><span class="p">)</span> <span class="k">as</span> <span class="n">ctx</span><span class="p">:</span>
+        <span class="c1"># Get DRS tree cache file.</span>
+        <span class="n">tree_file</span> <span class="o">=</span> <span class="n">get_tree_file</span><span class="p">(</span><span class="n">ctx</span><span class="p">)</span>
+
         <span class="c1"># Collect sources as a list (needed for failed paths tracking).</span>
         <span class="n">sources_list</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">ctx</span><span class="o">.</span><span class="n">sources</span><span class="p">)</span>
 
         <span class="c1"># Disable file scan if a previous DRS tree have generated using same context and no "list" action.</span>
-        <span class="k">if</span> <span class="n">do_scanning</span><span class="p">(</span><span class="n">ctx</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">do_scanning</span><span class="p">(</span><span class="n">ctx</span><span class="p">,</span> <span class="n">tree_file</span><span class="p">):</span>
             <span class="c1"># Instantiate the runner.</span>
             <span class="n">r</span> <span class="o">=</span> <span class="n">Runner</span><span class="p">(</span><span class="n">ctx</span><span class="o">.</span><span class="n">processes</span><span class="p">)</span>
 
@@ -178,8 +210,8 @@
             <span class="n">Print</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
                 <span class="s2">"Cached DRS tree exists but using fresh scan for reliability (use '--rescan' flag is no longer needed)"</span>
             <span class="p">)</span>
-            <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">TREE_FILE</span><span class="p">):</span>
-                <span class="n">os</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">TREE_FILE</span><span class="p">)</span>  <span class="c1"># Remove old pickle file</span>
+            <span class="k">with</span> <span class="n">suppress</span><span class="p">(</span><span class="ne">FileNotFoundError</span><span class="p">):</span>
+                <span class="n">os</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">tree_file</span><span class="p">)</span>  <span class="c1"># Remove old pickle file</span>
             <span class="c1"># Force rescan by setting ctx.rescan = True</span>
             <span class="n">ctx</span><span class="o">.</span><span class="n">rescan</span> <span class="o">=</span> <span class="kc">True</span>
             <span class="c1"># Perform fresh scan using the same logic as the main scan</span>
@@ -208,14 +240,14 @@
 
         <span class="c1"># Backup DRS tree and context for later usage.</span>
         <span class="n">store</span><span class="p">(</span>
-            <span class="n">TREE_FILE</span><span class="p">,</span>
+            <span class="n">tree_file</span><span class="p">,</span>
             <span class="n">data</span><span class="o">=</span><span class="p">[</span>
                 <span class="p">{</span><span class="n">key</span><span class="p">:</span> <span class="n">ctx</span><span class="o">.</span><span class="fm">__getattribute__</span><span class="p">(</span><span class="n">key</span><span class="p">)</span> <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">CONTROLLED_ARGS</span><span class="p">},</span>
                 <span class="n">ctx</span><span class="o">.</span><span class="n">tree</span><span class="o">.</span><span class="n">get_serializable_data</span><span class="p">(),</span>  <span class="c1"># Save serializable data instead of proxy</span>
                 <span class="n">results</span><span class="p">,</span>
             <span class="p">],</span>
         <span class="p">)</span>
-        <span class="n">Print</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"DRS tree recorded for next usage onto </span><span class="si">{</span><span class="n">TREE_FILE</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
+        <span class="n">Print</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"DRS tree recorded for next usage onto </span><span class="si">{</span><span class="n">tree_file</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
 
         <span class="c1"># Evaluate the list of results triggering action.</span>
         <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="n">results</span><span class="p">):</span>
