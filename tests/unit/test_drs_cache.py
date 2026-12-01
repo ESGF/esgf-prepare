@@ -6,10 +6,14 @@ the cache file, and a cache file being written or removed by another run must ne
 crash a run.
 """
 
+import getpass
 import multiprocessing as mp
+import os
 import pickle
 import tempfile
 from types import SimpleNamespace
+
+import pytest
 
 from esgprep._utils import load, store
 from esgprep.drs import do_scanning, get_tree_file
@@ -50,6 +54,15 @@ class TestTreeFile:
         a = get_tree_file(make_ctx(directory=[d1, d2], root=root, mode="copy"))
         b = get_tree_file(make_ctx(directory=[d2, d1 + "/"], root=root, mode="link"))
         assert a == b
+
+    @pytest.mark.parametrize("error", [OSError, ImportError, KeyError])
+    def test_no_user_name(self, monkeypatch, error):
+        def getuser():
+            raise error("no user name")
+
+        monkeypatch.setattr(getpass, "getuser", getuser)
+        path = get_tree_file(make_ctx(directory=["/data/sim"], root="/drs"))
+        assert os.path.basename(path).startswith("DRSTree_unknown_")
 
     def test_in_temporary_directory(self, tmp_path, monkeypatch):
         monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))

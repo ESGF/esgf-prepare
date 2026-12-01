@@ -38,8 +38,9 @@ def get_tree_file(ctx):
     """
     try:
         user = getpass.getuser()
-    except (KeyError, OSError):
-        user = str(os.getuid())
+    except (KeyError, OSError, ImportError):
+        # No user name found (and no "pwd" module on Windows before Python 3.13).
+        user = "unknown"
     directories = sorted(os.path.abspath(str(d)) for d in (ctx.directory or []))
     root = os.path.abspath(str(ctx.root)) if ctx.root else ""
     digest = hashlib.sha1(repr((directories, root)).encode()).hexdigest()[:12]
