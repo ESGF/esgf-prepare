@@ -6,10 +6,6 @@
 
 """
 
-import tempfile
-from os import environ
-from pathlib import Path
-
 # Spinner description.
 SPINNER_DESC = "DRS tree generation"
 
@@ -28,8 +24,8 @@ CONTROLLED_ARGS = [
     "ignore_from_incoming",
 ]
 
-# Tree context file
-TREE_FILE = str(Path(tempfile.gettempdir()) / f"DRSTree_{environ['USER']}.pkl")
+# Tree context file name, completed with the user name and a hash of the scanned tree.
+TREE_FILE_PREFIX = "DRSTree"
 
 # PID prefixes
 PID_PREFIXES = {

@@ -9,21 +9,44 @@
 
 """
 
+import getpass
+import hashlib
 import os
+import pickle
 import sys
+import tempfile
+from contextlib import suppress
+from pathlib import Path
 
 from esgprep import _STDOUT
 from esgprep._contexts.multiprocessing import Runner
 from esgprep._utils import load, store
 from esgprep._utils.print import COLORS, Print
 from esgprep.constants import FINAL_FRAME, FINAL_STATUS
-from esgprep.drs.constants import CONTROLLED_ARGS, SPINNER_DESC, TREE_FILE
+from esgprep.drs.constants import CONTROLLED_ARGS, SPINNER_DESC, TREE_FILE_PREFIX
 from esgprep.drs.context import ProcessingContext
 
 __all__ = ["run"]
 
 
-def do_scanning(ctx):
+def get_tree_file(ctx):
+    """
+    Returns the cache file path of the DRS tree scanned from the incoming directories into the DRS root.
+    One file per user and per (directories, root) pair, so that parallel runs on different simulations
+    never share it.
+
+    """
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):
+        user = str(os.getuid())
+    directories = sorted(os.path.abspath(str(d)) for d in (ctx.directory or []))
+    root = os.path.abspath(str(ctx.root)) if ctx.root else ""
+    digest = hashlib.sha1(repr((directories, root)).encode()).hexdigest()[:12]
+    return str(Path(tempfile.gettempdir()) / f"{TREE_FILE_PREFIX}_{user}_{digest}.pkl")
+
+
+def do_scanning(ctx, tree_file):
     """
     Returns True if file scanning is necessary regarding command-line arguments
 
@@ -37,12 +60,17 @@ def do_scanning(ctx):
         return True
 
     # Rescan forced if other action & different flags value.
-    elif os.path.isfile(TREE_FILE):
+    elif os.path.isfile(tree_file):
         # Load results from previous run.
-        reader = load(TREE_FILE)
-
-        # Read command-line args.
-        old_args = next(reader)
+        # An unreadable file (removed or being written by another run) only means rescanning.
+        try:
+            reader = load(tree_file)
+            old_args = next(reader)
+            reader.close()
+            old_args = {k: old_args[k] for k in CONTROLLED_ARGS}
+        except (OSError, EOFError, StopIteration, KeyError, TypeError, pickle.UnpicklingError) as e:
+            Print.warning(f'Unable to read cached DRS tree "{tree_file}" ({e!r}) -- Rescanning files.')
+            return True
 
         # Ensure that processing context is similar to previous run.
         for k in CONTROLLED_ARGS:
@@ -69,11 +97,14 @@ def run(args):
 
     # Instantiate processing context.
     with ProcessingContext(args) as ctx:
+        # Get DRS tree cache file.
+        tree_file = get_tree_file(ctx)
+
         # Collect sources as a list (needed for failed paths tracking).
         sources_list = list(ctx.sources)
 
         # Disable file scan if a previous DRS tree have generated using same context and no "list" action.
-        if do_scanning(ctx):
+        if do_scanning(ctx, tree_file):
             # Instantiate the runner.
             r = Runner(ctx.processes)
 
@@ -93,8 +124,8 @@ def run(args):
             Print.warning(
                 "Cached DRS tree exists but using fresh scan for reliability (use '--rescan' flag is no longer needed)"
             )
-            if os.path.exists(TREE_FILE):
-                os.remove(TREE_FILE)  # Remove old pickle file
+            with suppress(FileNotFoundError):
+                os.remove(tree_file)  # Remove old pickle file
             # Force rescan by setting ctx.rescan = True
             ctx.rescan = True
             # Perform fresh scan using the same logic as the main scan
@@ -123,14 +154,14 @@ def run(args):
 
         # Backup DRS tree and context for later usage.
         store(
-            TREE_FILE,
+            tree_file,
             data=[
                 {key: ctx.__getattribute__(key) for key in CONTROLLED_ARGS},
                 ctx.tree.get_serializable_data(),  # Save serializable data instead of proxy
                 results,
             ],
         )
-        Print.info(f"DRS tree recorded for next usage onto {TREE_FILE}.")
+        Print.info(f"DRS tree recorded for next usage onto {tree_file}.")
 
         # Evaluate the list of results triggering action.
         if any(results):
