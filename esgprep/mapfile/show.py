@@ -53,12 +53,21 @@ class Process(object):
                 from esgprep._utils.dataset import dataset_id
             # Build dataset identifier.
             # DRS terms are validated during this step.
-            identifier = dataset_id(source)
+            reasons = []
+            if isinstance(source, Path):
+                identifier = dataset_id(source, reasons)
+            else:
+                identifier = dataset_id(source)
 
             # Check dataset identifier is not None.
             if not identifier:
-                Print.debug("Dataset identifier is None")
-                return False
+                with self.lock:
+                    self.errors.value += 1
+                    Print.warning(
+                        f"Unable to build dataset identifier from DRS path: {source}"
+                        + "".join(f" -- {reason}" for reason in reasons)
+                    )
+                return None
 
             # Split identifier into name & version.
             # Identifier does not always end by a version.

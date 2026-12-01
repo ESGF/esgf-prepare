@@ -198,21 +198,29 @@ def get_terms(path: Path) -> dict:
         return {}
 
 
-def dataset_id(path: Path) -> str | None:
+def dataset_id(path: Path, reasons: list | None = None) -> str | None:
     """
     Build dataset identifier from DRS path structure using esgvoc DrsGenerator.
     Returns the dataset identifier string for the given path.
 
     Extracts terms from the directory path parts (between DRS root and version)
     and uses the DrsGenerator to build a valid dataset ID.
+
+    When the identifier cannot be built, None is returned and, if a list is given
+    as "reasons", the reason is appended to it.
     """
     Print.debug(f"dataset_id: Processing path: {path}")
+
+    def fail(reason):
+        Print.debug(f"dataset_id: {reason}")
+        if reasons is not None:
+            reasons.append(reason)
+        return None
 
     # Get project from path
     project = get_project(path)
     if not project:
-        Print.debug(f"dataset_id: No project found for path: {path}")
-        return None
+        return fail("no project code found in the path")
 
     try:
         from esgvoc.api import DrsType, get_project as get_project_specs
@@ -229,20 +237,19 @@ def dataset_id(path: Path) -> str | None:
         try:
             version_idx = parts.index(version)
         except ValueError:
-            Print.debug(f"dataset_id: Version {version} not found in path parts")
-            return None
+            return fail(f'no version directory "{version}" in the path')
 
         # Get number of DRS directory parts (excluding version) from the spec
         # This tells us how many parts before the version belong to the DRS
         proj_specs = get_project_specs(project)
         dir_spec = proj_specs.drs_specs[DrsType.DIRECTORY]
         num_dir_parts = len([p for p in dir_spec.parts if p.is_required]) - 1  # -1 for version
+        expected = "/".join(p.source_collection for p in dir_spec.parts if p.is_required)
 
         # DRS starts at: version_idx - num_dir_parts (searching backwards from version)
         drs_start_idx = version_idx - num_dir_parts
         if drs_start_idx < 0:
-            Print.debug(f"dataset_id: Invalid DRS start index: {drs_start_idx}")
-            return None
+            return fail(f"not enough directories before the version -- expected {expected}")
 
         # Extract DRS terms from directory parts
         drs_terms = list(parts[drs_start_idx:version_idx])
@@ -277,15 +284,14 @@ def dataset_id(path: Path) -> str | None:
             Print.debug(
                 f"dataset_id: Generation failed. Errors: {report.nb_errors}, Expression: {report.generated_drs_expression}"
             )
-            if hasattr(report, "errors") and report.errors:
-                Print.debug(f"dataset_id: Error details: {report.errors}")
-            return None
+            errors = "; ".join(str(e) for e in getattr(report, "errors", []))
+            found = "/".join(parts[drs_start_idx : version_idx + 1])
+            return fail(f"{errors or 'invalid DRS terms'} -- expected {expected}, found {found}")
 
     except Exception as e:
         from esgprep._utils.cv import diagnose_cv_error, is_cv_database_error
 
         if is_cv_database_error(e):
             Print.warning(str(diagnose_cv_error(project, e)))
-        else:
-            Print.debug(f"dataset_id: Error generating dataset_id for {path}: {e}")
-        return None
+            return fail("vocabulary database error")
+        return fail(f"error generating the dataset identifier: {e}")

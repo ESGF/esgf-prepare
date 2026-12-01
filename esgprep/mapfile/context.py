@@ -113,11 +113,11 @@ class ProcessingContext(MultiprocessingContext):
             msg = "\nMapfile(s) generated: {} (in {})".format(self.nbmap, self.outdir)
 
         # All files have been successfully scanned without errors.
-        if self.nbsources == self.success:
+        if not self.errors.value:
             msg = COLORS.SUCCESS(msg)
 
-        # All files have been skipped with errors.
-        elif self.nbsources == self.errors.value:
+        # All files have been skipped with errors (or no file found).
+        elif not self.success:
             msg = COLORS.FAIL(msg)
 
         # Some files have been scanned with at least one error.
